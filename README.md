@@ -1,8 +1,9 @@
 # 投递记录服务
 
-> **状态**：P1 已完成——多用户认证（Bearer token）、jobs 五接口、统一响应与全局异常处理、
-> AI 岗位匹配分析（四档投递建议）、Docker 容器化（含 compose 一键起全套）。
-> 未做：状态历史、前端页面、状态变更流水。
+> **状态**：自用中。多用户认证、岗位库（截图录入 + 自动 AI 打分 + 按渠道分组）、
+> 简历导入、面试准备与三层追问、面试复盘、联网搜索助手均已上线；
+> pytest 测试 + GitHub Actions CI（ruff + pytest + 前端冒烟）。
+> 未做：多轮面试的轮次管理、限流、公网部署（见 §6）。
 >
 > **文档索引**：[接口规范](docs/API.md) · [技术架构与决策](docs/ARCHITECTURE.md) · [待办与已定决策](docs/BACKLOG.md)
 
@@ -11,8 +12,13 @@
 记录我投了哪些公司、现在走到哪一步（待投 / 已投 / 预约面试 / 已面试 / 已挂）。
 
 **解决什么问题**：投递多了以后，Excel 记不住"这家我到底投没投、上次聊到哪一步"。
-这个服务让我在手机上就能查、能改状态，并且**能对岗位 JD 跑一次 AI 匹配分析**——
-给出"推荐投递 / 可考虑投递 / 可以投递 / 不建议投递"的建议，以及缺失的核心能力。
+这个服务让我在手机上就能：
+
+- **对岗位 JD 跑 AI 匹配分析** —— 四档投递建议 + 缺什么核心能力；录岗位支持截图识别
+- **按 JD + 我的简历生成面试预测题** —— 自己写答案，AI 只判"漏了哪几条关键点"（不打分），
+  再按 事实 → 决策 → 边界 三层追问
+- **面试完记下真实被问到的问题** —— 攒成自己的题库，比任何面经都准
+- **助手** —— 全局唯一的岗位库管理员，能联网查公司主营，也能读整个岗位库回答问题
 
 ## 2. 技术栈
 
@@ -28,7 +34,9 @@
 | **OpenAI SDK（指向 DeepSeek）** | AI 匹配分析 |
 | MySQL 8.0.46 | 存储数据 |
 | Docker + Compose | 容器化部署（应用 + 数据库） |
-| pytest / ruff | 测试与静态检查（ruff 已接入） |
+| pytest / pytest-asyncio / httpx | 接口测试（真实 MySQL + monkeypatch 掉 LLM） |
+| ruff | 静态检查 |
+| GitHub Actions | CI：ruff + pytest + 前端冒烟（MySQL 8 service container） |
 
 
 ## 3. 怎么跑起来
@@ -181,78 +189,69 @@ docker compose exec db mysql -u root -p你的root密码 -e "SELECT COUNT(*) FROM
 
 > **异地备份**：脚本只把备份放在同一块硬盘上。如果整块盘坏掉，备份和原数据一起没。建议每年手动拷一两次到网盘。
 
+### 3.6 跑测试
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+.venv\Scripts\python.exe -m pytest          # 33 个用例，约 20 秒
+.venv\Scripts\ruff.exe check .              # 静态检查
+node scripts\smoke-ui.js                     # 前端冒烟（需要 Node）
+```
+
+测试用**真实 MySQL**：读 `.env` 的 `DB_*` 连上去，新建 `<库名>_test` 库，
+按文件名顺序执行 `migrations/*.sql` —— 迁移文件本身也被测到。
+CI 里 MySQL 由 service container 提供（见 `.github/workflows/ci.yml`）。
+所有 LLM 调用都用 `monkeypatch` 替换，测试不真调 API。
+
 ## 4. 接口
 
-> **本节是 P0（单用户）版本的记录，没有认证模块。**
-> **完整接口规范——含用户登录、`/api/v1` 前缀、统一响应结构 `{code, message, data}`、状态码约定——见 [docs/API.md](docs/API.md)。**
-> 本节在 P1 完成后会删除，避免两处文档不一致。
+完整接口规范（统一响应结构、状态码、每个字段的含义）见 [docs/API.md](docs/API.md)。
+路由都在 `/api/v1` 下，分六组：
 
-| 方法 | 路径 | 请求体 | 成功 | 失败 |
-|---|---|---|---|---|
-| `GET` | `/jobs` | 无 | `200` `[{"id":1,"company":"公司A","status":"已投"}]` | — |
-| `POST` | `/jobs` | `{"company":"公司D","status":"已投"}` | `200` `{"ok":true,"id":4}` | `422` 字段缺失或类型错 / `409` 重复公司 / `500` 数据库错误 |
-| `PATCH` | `/jobs/{job_id}/status` | `{"status":"已面试"}` | `200` `{"ok":true,"id":3,"from":"面试中","to":"已面试"}` | `404` id 不存在 / `422` 请求体类型错 / `500` 数据库错误 |
-| `DELETE` | `/jobs/{job_id}` | 无 | `200` `{"ok":true,"deleted_id":3}` | `404` id 不存在 / `500` 数据库错误 |
+| 分组 | 端点 | 要点 |
+|---|---|---|
+| 认证 | `POST /auth/login`、`POST /auth/register`、`GET /users/me` | token 只存 SHA-256 摘要；30 天过期，剩余不足 7 天时滑动续期 |
+| 简历 | `GET/PUT/DELETE /users/me/profile`、`POST /users/me/profile/import` | 导入只解析不保存——解析可能出错，必须让用户确认后再存 |
+| 岗位 | `GET/POST /jobs`、`GET/PATCH/DELETE /jobs/{id}`、`POST /jobs/extract`、`POST /jobs/{id}/analyze` | 列表支持 `status` / `source` / `q` 三参数任意组合；新建/改 JD 自动排队分析 |
+| 面试准备 | `POST /jobs/{id}/interview-prep`、`GET/POST /jobs/{id}/answers`、`PATCH /jobs/{id}/answers/{hash}` | 生成预测题 → 自写作答 → AI 判漏点 → 三层追问（事实/决策/边界） |
+| 面试复盘 | `GET/POST /jobs/{id}/interviews`、`PATCH/DELETE /jobs/{id}/interviews/{rid}` | 记录真实被问到的问题，记完自动把岗位状态推进到「已面试」 |
+| 助手 | `GET/POST/DELETE /assistant/messages` | 全局唯一的岗位库管理员，带联网搜索工具 |
 
-**三个写接口都在一个事务里完成：**
-
-- `POST`：插入 `jobs` + 插入 `status_log`，两句一起成败
-- `PATCH`：读原状态 → 更新 `jobs` → 写 `status_log`，三句一起成败
-- `DELETE`：先删 `status_log` 再删 `jobs`（先子后父），两句一起成败
-
-失败时 `rollback()`，不会留下“改了一半”的数据。
-
-> 注：按 REST 惯例，`POST` 创建成功应返回 `201`，当前返回 `200`，属待改进项。
+**状态码约定**：`200` 成功、`201` 创建、`401` 未认证/过期、`404` 不存在**或不属于当前用户**（两者不区分，避免泄露存在性）、`409` 冲突（同渠道重复录入、已打过分等）、`422` 参数校验失败、`503` 上游 LLM 不可用。
 
 ## 5. 数据库设计
 
-> ⚠️ **本节是 P0 版本的设计记录，已与当前 schema 不符。**
->
-> 当前实际情况：
-> - 只有 **`jobs`** 和 **`users`** 两张表（`status_log` **尚未实现**，见 [BACKLOG](docs/BACKLOG.md)）
-> - `jobs` 有 22 列（含 AI 分析相关的 `match_score` / `verdict` / `analysis` / `analyzed_at`）
-> - 表结构以 **`migrations/*.sql` 为准**，完整 DDL 见 [API.md 附录 A](docs/API.md)
->
-> 下面保留 P0 的设计思路（双表拆分"现状 / 历史"）作为演进参考，**不要照它建表**。
+表结构以 `migrations/*.sql` 为准（按文件名顺序执行，目前 17 个迁移）。完整 DDL 见 [docs/API.md](docs/API.md) 附录 A。
 
-```sql
--- P0 设计（已过时，仅作对照）
-jobs        id, company, status
-status_log  id, job_id, from_status, to_status, created_at
-```
+| 表 | 存什么 | 关键约束 |
+|---|---|---|
+| `users` | 账号 + 简历纯文本 | `name` 唯一；`token` 存 SHA-256 摘要、唯一 |
+| `jobs` | 一个岗位一行：基本信息 + JD 原文 + AI 评分结论（`match_score` / `verdict` / `analysis`） | 唯一键 `(user_id, company, position, source)` |
+| `assistant_messages` | 助手对话，含 `role=tool` 的工具调用记录 | 按 `user_id` 隔离 |
+| `interview_records` | 一次真实面试：时间、结果、整体反思 | 一次面试一行 |
+| `interview_questions` | 那次面试被问到的问题 + 我的表现 + 该补什么 | 外键→`interview_records.id`，`ON DELETE CASCADE` |
+| `interview_answers` | 练习作答：答案、AI 对关键点的判断、追问深度、历史轮次 | 唯一键 `(user_id, job_id, question_hash)` |
 
-| 表 | 存什么 |
-|---|---|
-| `jobs` | **当前状态**：一个岗位一行 |
-| `status_log` | **历史流水**：一次状态变更一行 |
+**为什么唯一键包含 `source`**：同一岗位可能在 Boss直聘看到、又通过本校宣讲会投，这是两条真实的投递记录（跟进方式不同）。约束用来防误操作，不用来限制业务行为。
 
-**为什么要两张表？**
+**为什么面试问题单独一张表**：将来要做「跨岗位看所有被问过的 Redis 问题」，JSON 字段做不到聚合查询。
 
-`jobs` 只能存“现在是什么状态”，存不下“怎么走到这一步的”。
-面试官问“这家什么时候投的、几号面的”，`jobs` 答不了，`status_log` 能答。
-这是“**主表存现状、流水表存历史**”的常见拆分。
+**为什么用题目文本 hash 定位答案**：重新生成面试题后顺序会变，但题目文本不变时 hash 不变，答案能找回来。
 
-`status_log.job_id` 指向 `jobs.id`，两张表靠它关联：
+**为什么所有查询都强制带 `user_id`**：没有「按 id 直接查」的入口，越权一律 404。
 
-```sql
-SELECT l.created_at, l.from_status, l.to_status, j.company
-FROM status_log l
-JOIN jobs j ON l.job_id = j.id
-WHERE l.job_id = 3
-ORDER BY l.created_at;
-```
+**AI 结果为什么存 JSON 字符串**：当前只有展示和回看两种用途；等要按分数分布统计时再考虑拆列。
 
 ## 6. 已知限制
 
 | 限制 | 为什么是问题 | 打算怎么改 |
 |---|---|---|
-| 没有身份验证 | 谁能访问这个网址，谁就能改数据 | 加 API Key 或登录态 |
-| 每次请求新建连接 | 并发一高就 `Too many connections` | 上连接池（或 SQLAlchemy） |
-| 没有分页 | 表大了 `SELECT *` 会撑爆内存 | 加 `LIMIT/OFFSET` |
-| `status_log` 靠代码手动删 | 若绕过 `delete_job()` 直接删 `jobs`，会留下孤儿日志 | 加外键 + `ON DELETE CASCADE`，让数据库自动级联 |
-| `status` 在数据库层没有约束 | API 层已用 `Literal` 拦住非法值；但直接写库（或将来别的服务）仍能写入任意字符串 | 数据库改成 `ENUM`，或在 SQL 层加 `CHECK` |
-| `status_log.job_id` 无外键 | 可能插入不存在的岗位，产生孤儿数据 | 加 `FOREIGN KEY` |
-| 没有测试 | 改代码全靠手点，不敢重构 | 用 `pytest` 覆盖三个接口 |
+| 一个岗位只记录一种「面试状态」 | 多轮面试（一面、二面）无法逐轮记录 | 表已按一次面试一行设计，界面的轮次管理待做 |
+| 没有登录限流 | 暴力破解、刷 token | P1：登录 + AI 调用按用户限流 |
+| LLM 输入未做注入隔离 | JD/简历里的文本可能被模型当指令执行 | P1：用标签隔离 + system 声明「标签内是数据不是指令」 |
+| 没有 `status_log` | 状态变化的历史查不到 | P1：主表存现状、流水表存历史 |
+| 只能在局域网访问 | 别人用不了 | 部署到云服务器 + Caddy 自动 HTTPS |
+| 前端没有自动化测试 | 改坏只能靠手点 | 已有冒烟脚本（`node scripts/smoke-ui.js`），覆盖详情页渲染 |
 
 ## 7. 踩过的坑（真实记录）
 
@@ -287,7 +286,14 @@ ORDER BY l.created_at;
 
 | 选择 | 为什么 |
 |---|---|
-| FastAPI 而不是 Flask / Django | 自带 `/docs` 交互文档和请求体校验，写接口时省掉大量样板代码；对“照着 JD 学后端”的进度来说，能立刻看到结果 |
-| 手写 SQL 而不是 ORM | 先看清每一句 SQL 到底做了什么（索引、事务、JOIN），再用 ORM 才知道它替我省了什么；ORM 之后会加，但不是现在 |
-| 两张表而不是一张 | 现状和历史分开存：`jobs` 只保证“当前对不对”，`status_log` 保证“过程查得到” |
-| 配置放 `.env` 而不是写死在代码里 | 代码要进 git、要给面试官看，密码绝不能跟着走 |
+| FastAPI | 自带请求体校验和交互文档，写接口省掉大量样板代码 |
+| SQLAlchemy 2.0 async + aiomysql | 和 FastAPI 的异步一致；`Mapped[T]` 让模型即文档 |
+| 手写 SQL 迁移（`migrations/NNN.sql`） | 结构变更可追溯、可重放；编号即执行顺序，执行过的不改 |
+| 事务边界放在依赖层 | 一次请求一个事务，crud 只 flush（见 `app/db/session.py` 注释） |
+| AI 分析放后台任务 | 一次分析 2~10 秒，不该阻塞「保存」按钮 |
+| 后台任务用独立会话 | 请求的 session 在任务结束前就关闭了；所以排任务前必须先提交 |
+| 不出「无效/有效」以外的评分 | 评估只判关键点覆盖（covered/wrong/missing），不打分——分数是虚假的精确 |
+| 追问固定三层 | 可预测、降方差、天然收口（事实→决策→边界） |
+| 只对原题生成关键点 | 追问不是独立题目；原题才有依据、关键点、参考答案 |
+| 「可能的追问」字段不进 UI | 那是模型猜的，真实追问是从你的回答生成的，两者几乎不会一样 |
+| 截图导入只返回草稿不写库 | 模型看错时用户能当场发现，而不是错误数据静默进库 |
