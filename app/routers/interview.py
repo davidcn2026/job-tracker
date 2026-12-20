@@ -111,7 +111,7 @@ async def fill_key_points(
         question.key_points = item
 
     job.interview_prep = prep.model_dump_json()
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return Resp(data=JobDetail.model_validate(job))
 

@@ -60,6 +60,6 @@ async def upsert_answer(
         setattr(record, key, value)
     record.updated_at = datetime.now()
 
-    await db.commit()
+    await db.flush()
     await db.refresh(record)
     return record

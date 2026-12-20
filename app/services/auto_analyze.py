@@ -56,6 +56,8 @@ async def _run(job_id: int, user_id: int) -> None:
 
             result = await analyze_jd(job.description, profile)
             await crud_job.save_analysis(db, job, result)
+            # 后台任务不经过 get_database 那个依赖，所以要自己提交
+            await db.commit()
             logger.info(
                 "自动分析完成 job_id=%s score=%s verdict=%s",
                 job_id, result.match_score, result.verdict,

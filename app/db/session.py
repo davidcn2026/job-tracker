@@ -24,12 +24,22 @@ AsyncSessionLocal = async_sessionmaker(
 
 
 async def get_database() -> AsyncGenerator[AsyncSession]:
+    """一次请求 = 一个事务。
+
+    事务边界就在这里：路由和 crud 只做 flush（把 SQL 发出去、拿到自增 id），
+    真正的 commit / rollback 统一由这个依赖在请求结束时做。
+    这样一次请求里的多步写操作（例如"更新岗位 + 清空旧分析"）要么全成要么全败。
+
+    只有两种例外需要显式 commit：
+      1. 后台任务（auto_analyze）用的是另一个会话 —— 它看不到未提交的数据
+      2. 认证层清理过期 token —— 要在抛 401 之前落库
+    """
     async with AsyncSessionLocal() as session:
         try:
-            yield session  # 返回数据库会话给路由处理函数
-            await session.commit()  # 提交事务
+            yield session
+            await session.commit()
         except Exception:
-            await session.rollback()  # 有异常，回滚
+            await session.rollback()
             raise
         finally:
             await session.close()

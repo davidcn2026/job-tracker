@@ -74,6 +74,8 @@ async def create_job(
     # 录入即分析：用户不该为了拿到分数去点按钮。
     # 有 JD 才排队；没简历时后台会自己跳过（拿别人的经历评判会失真）。
     if (payload.description or "").strip():
+        # 后台分析要另开会话 —— 这里先提交，否则它看不到这条记录
+        await db.commit()
         auto_analyze.schedule(job.id, current_user.id)
 
     return Resp(code=201, data=JobDetail.model_validate(job))
@@ -139,6 +141,7 @@ async def update_job(
     if new_description and new_description != old_description:
         await crud_job.clear_analysis(db, job)
         await crud_job.clear_interview_prep(db, job)   # JD 变了，旧预测题也失效
+        await db.commit()   # 同上：后台分析是新会话
         auto_analyze.schedule(job.id, current_user.id)
 
     return Resp(data=JobDetail.model_validate(job))

@@ -65,7 +65,7 @@ async def create_record(
         questions=_build_questions(user_id, payload),
     )
     db.add(record)
-    await db.commit()
+    await db.flush()
     await db.refresh(record)
     return record
 
@@ -85,11 +85,11 @@ async def replace_record(
     # cascade="all, delete-orphan" 会把被替换掉的旧问题删掉
     record.questions = _build_questions(record.user_id, payload)
 
-    await db.commit()
+    await db.flush()
     await db.refresh(record)
     return record
 
 
 async def delete_record(db: AsyncSession, record: InterviewRecord) -> None:
     await db.delete(record)
-    await db.commit()
+    await db.flush()

@@ -42,6 +42,8 @@ async def get_current_user(
             # 过期：顺手清掉库里的 token，让这个 token 立刻彻底作废
             user.token = None
             user.token_expires_at = None
+            # 显式提交：这个请求马上要抛 401，如果交给依赖层收尾，
+            # 事务会跟着回滚，token 清理就白做了（虽然结果上仍是 401）。
             await db.commit()
             raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
 
@@ -51,6 +53,7 @@ async def get_current_user(
         remaining = user.token_expires_at - now
         if remaining < timedelta(days=settings.token_renew_window_days):
             user.token_expires_at = token_expiry(now)
+            # 同理：续期要立刻落库，不必等路由结束
             await db.commit()
 
     return user

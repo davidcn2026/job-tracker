@@ -66,5 +66,5 @@ async def clear_messages(
     await db.execute(
         delete(AssistantMessage).where(AssistantMessage.user_id == current_user.id)
     )
-    await db.commit()
+    await db.flush()
     return Resp(data={"cleared": True})

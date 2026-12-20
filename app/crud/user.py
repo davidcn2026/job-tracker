@@ -11,6 +11,6 @@ async def get_by_name(db: AsyncSession, name: str) -> User | None:
 async def create_user(db: AsyncSession, name: str, password_hash: str) -> User:
     user = User(name=name, password_hash=password_hash)
     db.add(user)
-    await db.commit()
+    await db.flush()
     await db.refresh(user)
     return user

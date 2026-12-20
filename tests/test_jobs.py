@@ -142,3 +142,33 @@ async def test_cross_user_delete_404(client, user_factory):
 
     check = await client.get(f"/api/v1/jobs/{job_id}", headers=alice["headers"])
     assert check.status_code == 200
+
+async def test_transaction_is_atomic_on_failure(client, user_factory, monkeypatch):
+    """一个请求 = 一个事务：中途抛异常，前面的写操作要一起回滚。
+
+    构造方法：PATCH 改 JD 时，更新岗位已经 flush 过（SQL 发出去了），
+    紧接着 clear_analysis 抛异常 → 依赖层应该 rollback，
+    数据库里的 description 必须还是旧值，不能出现"半截更新"。
+
+    这也是「事务边界在依赖层」这个设计要证明的事。
+    """
+    user = user_factory("alice")
+    created = await _create(client, user["headers"], description="旧的 JD 原文")
+    job_id = created.json()["data"]["id"]
+
+    async def boom(db, job):
+        raise RuntimeError("模拟中间步骤失败")
+
+    monkeypatch.setattr("app.routers.job.crud_job.clear_analysis", boom)
+
+    r = await client.patch(
+        f"/api/v1/jobs/{job_id}",
+        json={"description": "新的 JD 原文"},
+        headers=user["headers"],
+    )
+    assert r.status_code == 500
+
+    check = await client.get(f"/api/v1/jobs/{job_id}", headers=user["headers"])
+    assert check.json()["data"]["description"] == "旧的 JD 原文", (
+        "更新已经 flush 过，但事务没提交 —— 应该是回滚了"
+    )

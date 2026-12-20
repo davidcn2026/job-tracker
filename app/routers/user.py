@@ -43,7 +43,7 @@ async def login(
     user.token = token_hash(token)
     # 记首次过期时间；之后由 get_current_user 做滑动续期
     user.token_expires_at = token_expiry()
-    await db.commit()
+    await db.flush()
 
     return Resp(data=TokenOut(token=token, user=UserOut.model_validate(user)))
 
@@ -76,7 +76,7 @@ async def register(
     token = generate_token()
     user.token = token_hash(token)
     user.token_expires_at = token_expiry()
-    await db.commit()
+    await db.flush()
 
     return Resp(code=201, data=TokenOut(token=token,user=UserOut.model_validate(user)))
 
@@ -112,7 +112,7 @@ async def save_profile(
     """保存简历文本（直接粘贴，或确认过解析结果后保存）。"""
     current_user.profile_text = payload.text
     current_user.profile_updated_at = datetime.now()
-    await db.commit()
+    await db.flush()
     await db.refresh(current_user)
     return Resp(data=_profile_out(current_user))
 
@@ -125,7 +125,7 @@ async def clear_profile(
     """清空简历。清空后 AI 分析会提示先上传简历。"""
     current_user.profile_text = None
     current_user.profile_updated_at = None
-    await db.commit()
+    await db.flush()
     await db.refresh(current_user)
     return Resp(data=_profile_out(current_user))
 

@@ -128,8 +128,11 @@ async def client():
                 raise
 
     app.dependency_overrides[get_database] = override_get_database
+    # raise_app_exceptions=False：未处理异常按真实 HTTP 客户端看到的样子
+    # 返回 500 响应，而不是在测试里直接抛异常（否则没法断言状态码）
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        transport=ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://test",
     ) as ac:
         yield ac
     app.dependency_overrides.clear()

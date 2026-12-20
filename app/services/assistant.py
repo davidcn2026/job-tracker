@@ -121,7 +121,7 @@ async def _save(db: AsyncSession, user_id: int, role: str, content: str,
         user_id=user_id, role=role, content=content, tool_name=tool_name
     )
     db.add(message)
-    await db.commit()
+    await db.flush()
     await db.refresh(message)
     return message
 

@@ -63,7 +63,7 @@ async def create_job(db: AsyncSession, user_id: int, data: JobIn) -> Job:
     """新建。user_id 由调用方（服务端身份）提供，不接受客户端传入。"""
     job = Job(user_id=user_id, **data.model_dump())
     db.add(job)
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return job
 
@@ -79,7 +79,7 @@ async def update_job(db: AsyncSession, user_id: int, job_id: int, data: JobUpdat
     for key, value in payload.items():
         setattr(job, key, value)
 
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return job
 
@@ -92,7 +92,7 @@ async def delete_job(db: AsyncSession, user_id: int, job_id: int) -> bool:
         return False
 
     await db.delete(job)
-    await db.commit()
+    await db.flush()
     return True
 
 
@@ -108,7 +108,7 @@ async def save_analysis(db: AsyncSession, job: Job, result: AnalysisResult) -> J
     job.analysis = result.model_dump_json()
     job.analyzed_at = datetime.now()
 
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return job
 
@@ -124,7 +124,7 @@ async def clear_analysis(db: AsyncSession, job: Job) -> Job:
     job.analysis = None
     job.analyzed_at = None
 
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return job
 
@@ -138,7 +138,7 @@ async def save_interview_prep(db: AsyncSession, job: Job, prep: InterviewPrep) -
     job.interview_prep = prep.model_dump_json()
     job.interview_prep_at = datetime.now()
 
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return job
 
@@ -148,6 +148,6 @@ async def clear_interview_prep(db: AsyncSession, job: Job) -> Job:
     job.interview_prep = None
     job.interview_prep_at = None
 
-    await db.commit()
+    await db.flush()
     await db.refresh(job)
     return job

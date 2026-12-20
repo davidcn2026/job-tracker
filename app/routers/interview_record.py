@@ -57,7 +57,7 @@ async def create_interview(
     # 记了面试就说明面过了：状态停在"待投/已投/预约面试"时往前推一格
     if job.status in _STATUS_TO_ADVANCE:
         job.status = "已面试"
-        await db.commit()
+        await db.flush()
 
     return Resp(data=InterviewRecordOut.model_validate(record))
 
