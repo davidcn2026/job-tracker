@@ -199,3 +199,4 @@ async def analyze_job(
         raise HTTPException(status_code=503, detail="AI 分析暂时不可用，请稍后重试") from None
 
     job = await crud_job.save_analysis(db, job, result)
+    return Resp(data=JobDetail.model_validate(job))
