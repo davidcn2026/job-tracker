@@ -167,3 +167,25 @@ async def test_create_with_jd_schedules_auto_analysis(client, user_factory, monk
     )
     assert calls == []
     assert without_jd.status_code == 201
+
+
+async def test_llm_without_api_key_returns_503(client, user_factory, monkeypatch):
+    """没配 DEEPSEEK_API_KEY 时：应用必须能正常启动，AI 接口返回 503。
+
+    之前 AsyncOpenAI 在模块导入时构造，key 为空会直接抛 OpenAIError，
+    整个 app 连首页都起不来 —— CI 里 DEEPSEEK_API_KEY 为空，就是这么炸的。
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "")
+
+    user = user_factory("ivan", profile="我的简历")
+    created = await _create_job(client, user["headers"])
+    job_id = created.json()["data"]["id"]
+
+    r = await client.post(f"/api/v1/jobs/{job_id}/analyze", headers=user["headers"])
+    # router 只回通用文案，不把内部配置名暴露给用户
+    assert r.status_code == 503
+
+    # 其它接口不受影响
+    assert (await client.get("/api/v1/jobs", headers=user["headers"])).status_code == 200

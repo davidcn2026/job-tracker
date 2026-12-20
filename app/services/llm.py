@@ -47,15 +47,27 @@ summary 的写法（必须遵守）：
 - 档位只由 verdict 字段表达，summary 不重复它。这样无论档位被如何调整，summary 都不会自相矛盾。
 """
  
-# ===== 创建客户端（指向 DeepSeek，模块导入时执行一次） =====
-_client = AsyncOpenAI(
-    api_key=settings.deepseek_api_key,
-    base_url=settings.deepseek_base_url,
-)
-
-
 class LLMError(Exception):
     """LLM 调用失败。service 层不抛 HTTPException，由 router 翻译。"""
+
+
+# ===== 客户端（懒加载）=====
+# 不能在模块导入时就构造 AsyncOpenAI：api_key 为空时它直接抛 OpenAIError，
+# 于是整个 app 连首页都起不来 —— 没配 key 的用户应该能用其它所有功能，
+# 只有真正调 AI 的时候才报"未配置"。
+_client: AsyncOpenAI | None = None
+
+
+def _get_client() -> AsyncOpenAI:
+    global _client
+    if not settings.deepseek_api_key:
+        raise LLMError("未配置 DEEPSEEK_API_KEY，AI 功能不可用")
+    if _client is None:
+        _client = AsyncOpenAI(
+            api_key=settings.deepseek_api_key,
+            base_url=settings.deepseek_base_url,
+        )
+    return _client
 
 
 # ===== 截图解析提示词 =====
@@ -135,7 +147,7 @@ async def call_llm(
         kwargs["max_tokens"] = max_tokens
 
     try:
-        response = await _client.chat.completions.create(**kwargs)
+        response = await _get_client().chat.completions.create(**kwargs)
     except Exception as e:
         raise LLMError(f"模型调用失败: {e}") from e
 
@@ -184,7 +196,7 @@ async def call_llm_vision(system: str, text: str, image_data_url: str) -> str:
     超时给 60 秒：截图解析比纯文本慢，长截图尤其。
     """
     try:
-        response = await _client.chat.completions.create(
+        response = await _get_client().chat.completions.create(
             model=settings.llm_model,
             messages=[
                 {"role": "system", "content": system},
@@ -386,7 +398,7 @@ async def call_llm_tools(messages: list[dict], tools: list[dict] | None = None):
         kwargs["tool_choice"] = "auto"
 
     try:
-        return await _client.chat.completions.create(**kwargs)
+        return await _get_client().chat.completions.create(**kwargs)
     except Exception as e:
         raise LLMError(f"模型调用失败: {e}") from e
 
