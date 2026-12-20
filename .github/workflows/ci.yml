@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # 测试用真实 MySQL：迁移是 MySQL 方言（JSON 列、ON UPDATE CURRENT_TIMESTAMP），
+    # SQLite 跑不了。GitHub 的 service container 和本地 docker compose 里的 db 等价。
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: job_tracker
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_root_password --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+          --health-start-period=30s
+
+    env:
+      # 测试自己会建 <DB_NAME>_test 库并跑迁移，这里只提供连接凭据
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ci_root_password
+      DB_NAME: job_tracker
+      # 测试不打真实 LLM：全部 monkeypatch 掉了，这里留空即可
+      DEEPSEEK_API_KEY: ""
+      DEBUG: "false"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Test (pytest)
+        run: pytest
+
+      # 前端没有单元测试框架，但有一个用最小 DOM 桩跑详情页渲染的冒烟测试
+      # （专门抓 "xxx is not defined" 这类一上线就白屏的错误），顺手一起跑。
+      - name: Frontend smoke test (node)
+        run: |
+          node --check frontend/app.js
+          node scripts/smoke-ui.js

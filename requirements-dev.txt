@@ -7,3 +7,5 @@ pytest==9.2.0
 pytest-asyncio==1.5.0
 # FastAPI 的 ASGITransport 测试客户端需要 httpx（注意不是 httpx2）
 httpx==0.29.0
+# lint：和 CI 保持一致，本地先跑同样的检查
+ruff==0.17.4
